@@ -1,0 +1,226 @@
+---
+title: "My Storygraph 2024 Stats"
+author: "Oyin Ololade"
+format: html
+---
+
+# A simple data vis and exploration of my Storygraph reading stats
+
+## Loading required packages
+```{r}
+library(tidyverse)
+library(janitor)
+```
+
+## Load exported storygraph reading stats
+
+```{r}
+books_df <- read_csv("storygraph_read_data.csv")
+books_df <- books_df |> janitor::clean_names()
+glimpse(books_df)
+
+```
+
+Storygraph exports reading stats from all the years that have been recorded on the account. I've opted to focus on my 2024 stats, as I had better recording of when I started and completed books, in contrast to before 2024 when I could only estimate the month and year.
+
+## Tidying and wrangling the data
+
+I selected columns that are relevant to my analysis, and created new ones too.
+
+```{r}
+#Extracting important columns from OG csv
+books_2024 <- books_df |> 
+  select(title, authors, read_status, dates_read, pace, tags, owned) |> 
+  filter(str_detect(dates_read, "2024") 
+         ) |> 
+  separate_wider_delim(dates_read, delim = "-",
+                       names = c("start_date", "end_date"))
+
+#Converting to date format
+books_2024$start_date <- as_date(books_2024$start_date)
+books_2024$end_date <- as_date(books_2024$end_date)
+```
+
+In the spirit of all things bookish, I organised the data by the last name of the author.
+```{r}
+#Sorting dataframe by author last name
+# The word() function extracts words from a sentence. The -1 tells it to extract the last word
+sorted_books_2024 <- books_2024 |> 
+  mutate(author_lastName = word(authors, -1)) |> 
+  arrange(author_lastName)
+
+```
+
+I made some minor adjustments to some of the values in the dataframe.
+```{r}
+#Changing values in the dataframe
+sorted_books_2024$title[49] # Calling the book in this position
+sorted_books_2024$title[49] <- "Magisteria: The Entangled Histories of Science & Religion"
+sorted_books_2024$author_lastName[63] # Calling the book in this position
+sorted_books_2024$author_lastName[63] <- "Abíké-Íyímídé"
+
+#Arranging the dataframe by last name once more
+sorted_books_2024 <- sorted_books_2024 |> arrange(author_lastName)
+```
+
+
+I categorised the books by fiction and non-fiction, since this wasn't in the original csv file.
+```{r}
+#Creating book type column
+#Nonfic indices: 9, 14, 19:20, 48, 50
+sorted_books_2024 <- sorted_books_2024 |> 
+  mutate(book_type = NA)
+sorted_books_2024$book_type[c(9, 14, 19:20, 48, 50)] <- "non-fiction"
+sorted_books_2024$book_type[-c(9, 14, 19:20, 48, 50)] <- "fiction"
+
+```
+
+I created new columns for reading duration, measured in days, and age demographic. Then removed the "author last name" column as it's no longer needed.
+```{r}
+#Creating reading duration
+#Creating age demographic and genre columns
+sorted_books_2024 <- sorted_books_2024 |> 
+  mutate(reading_duration_days = end_date - start_date,
+         .after = end_date) |>
+  mutate(age_demographic = NA,
+         genre = NA)
+
+#Removing "author_lastname" column
+sorted_books_2024 <- sorted_books_2024 |> 
+  select(-author_lastName)
+
+```
+
+Let's see the non-fiction books I read in 2024.
+```{r}
+#Extracting nonfic book authors
+nonfic_books <- sorted_books_2024 |> 
+  filter(book_type == "non-fiction")
+```
+
+
+Now to explore some data regarding the fiction books I read.
+
+- Which authors did I read more than one book from?
+- What proportion of fiction books did I read, compared to non-fiction?
+```{r}
+
+## Proportion of fiction and non-fic books read in 2024
+sorted_books_2024 |> 
+  ggplot(aes(x = book_type)) + 
+  geom_bar()
+
+# Which authors did I read more of?
+
+freq_authors <- sorted_books_2024 |> 
+  group_by(authors)
+freq_authors <- summarise(freq_authors, n = n())
+
+freq_authors <- freq_authors |> 
+  rename(reading_freq = n) |> 
+  arrange(desc(reading_freq))
+
+# I will graph data based on authors with frequency greater than 1
+
+freq_authors |> 
+  filter(reading_freq > 1) |> 
+  ggplot(aes(x = authors, y = reading_freq, fill = authors)) + geom_col() +
+  labs(title = "Most frequently read authors in 2024")
+
+
+
+
+```
+
+
+Interesting! Which books in particular from these authors did I read?
+```{r}
+freq_authors.Names <- freq_authors |> 
+  filter(reading_freq > 1)
+freq_authors.Names <- freq_authors.Names$authors
+
+freq_authors.Books <- sorted_books_2024 |> 
+  filter(authors %in% freq_authors.Names) |> 
+  select(title)
+
+freq_authors.Books
+```
+
+Many of these books are from a series. In that case, what proportion of standalone fiction books did I read that year?
+
+```{r}
+
+# The tag column is where I marked "standalones". I will backfill the empty values
+fiction_books <- sorted_books_2024 |> 
+  filter(book_type == "fiction") |> 
+  rename(series = tags) |>
+  mutate(series = if_else(is.na(series), "series", "standalone"))
+
+fiction_books |> 
+  ggplot(aes(x = series, fill = series)) + 
+  geom_bar()
+```
+
+
+More series than standalone entries for the fiction books. Not bad.
+
+How about reading duration? Note that for 0 days, those are books I read in under 24 hours at a go.
+
+```{r}
+sorted_books_2024 |> 
+  slice_max(order_by = reading_duration_days)
+
+sorted_books_2024 |> 
+  slice_min(order_by = reading_duration_days)
+```
+
+
+Did I have particular months where I read a lot of books or very few?
+Here I'm using the "end_date" as this signifies when I completed the book.
+
+```{r}
+books.by_month2024 <- sorted_books_2024 |> 
+  separate_wider_delim(cols = end_date, delim = "-", names = c("end_year", "end_month", "end_day"))
+
+books.by_month2024 |> 
+  ggplot(aes(x = end_month)) + geom_bar()
+
+# I just used this random variable name "hello", but I'll keep it as it is
+# Graphing a connected line graph to track number of books read per month
+hello <- books.by_month2024 |> 
+  group_by(end_month) |> 
+  tally() |> rename(month_count = n)
+
+
+#No reading data for February, so I created a row for it, with a value of 0
+hello$end_month <- as.numeric(hello$end_month)
+hello <- hello |> 
+  add_row(end_month = 2, month_count = 0, .before = 2)
+hello
+
+#the.months <- c("January", "February", "March", "April", "May", "June", "July",
+#                     "August", "September", "October", "November", "December")
+
+
+
+hello |>  ggplot(aes(x = end_month, y = month_count)) + 
+  geom_line() + geom_point() + 
+  scale_x_continuous(breaks = seq(0, 12, by = 1)) + 
+  scale_y_continuous(breaks = seq(0, 10, by = 1)) +
+  xlab("months") + ylab("counts") + 
+  labs(title = "Frequency of books read by month")
+```
+
+*************************************************************************
+
+# Steps I would like to solve in the future
+
+- Visualise book genres read: Fiction
+- Visualise books by age demographics
+- Compare my 2024 read stats with 2025. My 2026 reading is a work in progress!
+
+The genres were not included in the original csv when I exported it from Storygraph. It took manual backfilling to include the genres. Is there a way to account for empty values by using computational tools? Or would manual backfilling have to be used here?
+
+But that would not be feasible if I was working with a larger dataset. Something to figure out. Stay tuned!
+
+
